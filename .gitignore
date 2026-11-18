@@ -1,0 +1,20 @@
+# Patient data and everything derived from it must never be committed.
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.zip
+*_signals.csv
+*_metadata.json
+*_qc.json
+*_geometry.json
+test ecg/
+unified_vector_output/
+paperECG*/
+results/
+output/
+venv/
+__pycache__/
+*.pyc
