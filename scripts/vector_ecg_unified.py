@@ -5,7 +5,8 @@ Generalizes pdf_vector_ecg_extract(1).ipynb's vector-PDF extraction to work
 correctly across all three vendors (UMFCD, IMSP, AUTH). The original
 notebook hardcoded everything to UMFCD/BTL CardioPoint's specific
 geometry (rotation=90, exactly 2 stacked-column groups); none of that
-generalized to IMSP or AUTH.
+generalized to IMSP or AUTH. Full derivation of each fix lives in project
+memory "project-ecg-vector-pipeline".
 
 What's unchanged from the original notebook: grouping traces by raw_y0
 (with a gap threshold) and ordering each group's members by raw_x0. This
@@ -166,6 +167,24 @@ LAYOUTS = {
         "groups": [["V1"], ["V2"], ["V3"], ["V4"], ["V5"], ["V6"]],
         "rhythm": [],
     },
+    "mac600": {  # GE MAC600 / 12SL, "4 by 2.5s + 1 rhythm ld" - structurally
+        # the same groups as auth_sample2, but this vendor draws each
+        # printed row's 4 leads as ONE continuous polyline instead of one
+        # per lead (see _maybe_split_merged_rows); group_gap=30 for the
+        # same reason as auth_sample1/2 (confirmed empirically - see
+        # project memory). merged_rows=True is what SCOPES the row-split
+        # fallback to this layout alone: without it, a report.pdf-like
+        # file would also structurally "pass" as auth_sample2 (identical
+        # group shape), making automatic layout choice ambiguous.
+        "merged_rows": True,
+        "group_gap": 30,
+        "groups": [
+            ["I", "aVR", "V1", "V4"],
+            ["II", "aVL", "V2", "V5"],
+            ["III", "aVF", "V3", "V6"],
+        ],
+        "rhythm": ["rhythm"],
+    },
 }
 
 
@@ -179,13 +198,118 @@ def _is_black(color, tol=0.05):
     return max(abs(c) for c in color) < tol
 
 
+class _SimplePoint:
+    """Minimal stand-in for fitz.Point - only .x/.y are read anywhere
+    downstream (_trace_points, extract_vector_ecg, save_overlay)."""
+    __slots__ = ("x", "y")
+
+    def __init__(self, x, y):
+        self.x, self.y = float(x), float(y)
+
+
+class _SimpleRect:
+    """Minimal stand-in for fitz.Rect - only .x0/.y0/.x1/.y1 are read
+    downstream (_classify_rhythm, _group_traces)."""
+    __slots__ = ("x0", "y0", "x1", "y1")
+
+    def __init__(self, x0, y0, x1, y1):
+        self.x0, self.y0, self.x1, self.y1 = float(x0), float(y0), float(x1), float(y1)
+
+
+def _maybe_split_merged_rows(black_drawings, min_segments):
+    """Some vendors (confirmed: a GE MAC600 / 12SL report, "4 by 2.5s + 1
+    rhythm ld") draw each printed row's several leads as ONE continuous
+    polyline - not one polyline per lead like every other vendor handled
+    in this module - with the lead boundaries marked only by separate
+    thin tick-mark drawings (a single 'l' segment, effectively zero
+    width) sitting directly over each boundary, inside that row's own
+    y-range. There is no pen lift in the merged polyline at the
+    boundary (verified point-by-point: x increases monotonically straight
+    through), so the tick marks are the ONLY way to find where one lead
+    ends and the next begins.
+
+    This is engaged only as a fallback (see _find_traces) when the normal
+    one-polyline-per-lead detection already found fewer than 6 traces, so
+    it can never change behaviour for a vendor that already works. A
+    "big" trace with no tick marks over its own y-range (the rhythm
+    strip, which needs no column separators) is passed through whole,
+    unsplit.
+    """
+    big = [d for d in black_drawings if len(d['items']) > min_segments]
+    ticks = [d for d in black_drawings if len(d['items']) == 1]
+    if not ticks:
+        return big
+
+    out = []
+    for d in big:
+        r = d['rect']
+        own_ticks = sorted(
+            (t for t in ticks if r.y0 - 1 <= t['rect'].y0 and t['rect'].y1 <= r.y1 + 1),
+            key=lambda t: t['rect'].x0,
+        )
+        if not own_ticks:
+            out.append(d)  # no column separators over this row: leave it whole
+            continue
+        pts = _trace_points(d)
+        if len(pts) == 0:
+            continue
+        cuts = [r.x0 - 1.0] + [t['rect'].x0 for t in own_ticks] + [r.x1 + 1.0]
+        for lo, hi in zip(cuts[:-1], cuts[1:]):
+            sub = pts[(pts[:, 0] >= lo) & (pts[:, 0] < hi)]
+            if len(sub) < 2:
+                continue
+            out.append({
+                "color": d["color"],
+                "rect": _SimpleRect(sub[:, 0].min(), sub[:, 1].min(),
+                                     sub[:, 0].max(), sub[:, 1].max()),
+                "items": [("l", _SimplePoint(*sub[i]), _SimplePoint(*sub[i + 1]))
+                          for i in range(len(sub) - 1)],
+            })
+    return out
+
+
+def _find_traces(page, min_segments, try_merged_rows=True):
+    """Shared by has_vector_traces() and _detect_leads(), so they can
+    never disagree. The merged-row fallback only runs when the direct
+    one-polyline-per-lead count is already too low to pass - zero effect
+    on umfcd/imsp/auth, which all clear 6 directly. try_merged_rows=False
+    is used by _detect_leads() for any layout that doesn't declare
+    "merged_rows": True, so a layout with the same group shape as a
+    merged-row vendor (here, auth_sample2 vs. mac600) can never also
+    "pass" for that vendor's PDF - without this, automatic layout choice
+    would be ambiguous between the two."""
+    black = [d for d in page.get_drawings() if _is_black(d.get('color'))]
+    traces = [d for d in black if len(d['items']) > min_segments]
+    if len(traces) < 6 and try_merged_rows:
+        split = _maybe_split_merged_rows(black, min_segments)
+        if len(split) >= 6:
+            return split
+    return traces
+
+
 def has_vector_traces(pdf_path, min_segments=MIN_SEGMENTS, page_index=0):
+    """No specific layout is known yet here (this only decides vector vs.
+    raster routing), so the merged-row fallback is always tried."""
     doc = fitz.open(pdf_path)
     page = doc[page_index]
-    drawings = page.get_drawings()
-    traces = [d for d in drawings if _is_black(d.get('color'))
-              and len(d['items']) > min_segments]
-    return len(traces) >= 6
+    return len(_find_traces(page, min_segments, try_merged_rows=True)) >= 6
+
+
+def uses_merged_rows(pdf_path, min_segments=MIN_SEGMENTS, page_index=0):
+    """True if this PDF only reaches 6+ traces THROUGH the tick-mark split
+    (fewer than 6 drawn directly) - i.e. it uses the same "one polyline per
+    row, cut at separator ticks" convention as mac600, independent of
+    whether its row/column shape matches any registered layout. Lets the
+    caller give a useful hint for a genuinely new vendor using this
+    technique, instead of the generic "matches 0 known layouts" refusal -
+    without ever guessing that vendor's lead names."""
+    doc = fitz.open(pdf_path)
+    page = doc[page_index]
+    black = [d for d in page.get_drawings() if _is_black(d.get('color'))]
+    direct = [d for d in black if len(d['items']) > min_segments]
+    if len(direct) >= 6:
+        return False
+    return len(_maybe_split_merged_rows(black, min_segments)) >= 6
 
 
 def _trace_points(drawing):
@@ -304,9 +428,26 @@ def _detect_leads(pdf_path, layout, min_segments=MIN_SEGMENTS, page_index=0):
     page = doc[page_index]
     to_page_xy, is_horizontal_axis_y = _get_transform(page)
 
-    drawings = page.get_drawings()
-    traces = [d for d in drawings if _is_black(d.get('color'))
-              and len(d['items']) > min_segments]
+    if LAYOUTS[layout].get("merged_rows"):
+        # This layout's whole premise is the tick-mark split (see mac600):
+        # it must NOT also match a normal one-polyline-per-lead PDF whose
+        # direct traces happen to form the same group shape (found as a
+        # real regression: a normal auth_sample2-shaped file ALSO matched
+        # mac600's identical template once its traces were handed to
+        # _assign_names, since shape-matching alone can't tell the two
+        # apart). So: if direct detection already clears 6 on its own,
+        # this PDF is NOT using the merged-row convention, full stop -
+        # never fall back to those direct traces for a merged_rows
+        # layout, even though _assign_names might coincidentally accept
+        # their shape.
+        black = [d for d in page.get_drawings() if _is_black(d.get('color'))]
+        direct = [d for d in black if len(d['items']) > min_segments]
+        if len(direct) >= 6:
+            raise ValueError("this PDF already has 6+ directly-drawn long black polylines, so it does "
+                              f"not use the merged-row convention that layout {layout!r} requires.")
+        traces = _maybe_split_merged_rows(black, min_segments)
+    else:
+        traces = _find_traces(page, min_segments, try_merged_rows=False)
     if len(traces) < 6:
         raise ValueError("Not enough vector trace objects found - this PDF "
                           "probably doesn't draw its ECG as vector paths.")

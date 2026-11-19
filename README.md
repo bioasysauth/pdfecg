@@ -115,7 +115,7 @@ python -m ecg_extract <report.pdf> <out_dir> [--vector | --raster | --mode auto|
 |---|---|
 | *(none)* | detect the kind of report; for vector reports also detect the layout |
 | `--vector` / `--raster` | choose the engine yourself (shorthand for `--mode vector` / `--mode raster`) |
-| `--layout <name>` | vector only: name the layout (`umfcd`, `imsp`, `auth_sample1`, `auth_sample2`, `auth_sample3`, `auth_4_pages`, `auth_2_pages`) |
+| `--layout <name>` | vector only: name the layout (`umfcd`, `imsp`, `auth_sample1`, `auth_sample2`, `auth_sample3`, `auth_4_pages`, `auth_2_pages`, `mac600`) |
 | `--rotate ...` | scans only: how the scan is turned. `auto` turns a portrait page a quarter turn clockwise |
 | `--expect-hr N` | scans only: the heart rate printed on the report, used as a sanity check in `_qc.json` |
 | `--no-png` | vector only: skip the overlay and plot images |
@@ -137,6 +137,7 @@ first on purpose: some vector reports also embed one image.)
 | `auth_sample1` | 3 rows x 4 columns of 2.5 s, no rhythm strip |
 | `auth_sample2` | 3 rows x 4 columns of 2.5 s plus one rhythm strip |
 | `auth_sample3` | 12 full-width rows, one per lead |
+| `mac600` | GE MAC600/12SL, 3 rows x 4 columns of 2.5 s + 1 rhythm strip, drawn as one merged polyline per row (split automatically) |
 | `auth_4_pages` | 4-page report, 2 x 10 s at 50 mm/s |
 | `auth_2_pages` | 2-page report, 2 x 10 s at 25 mm/s |
 
@@ -151,7 +152,10 @@ A report in any other layout is refused, never mislabelled. See [Adding a layout
 
 ### Vector engine (`scripts/`)
 
-1. Reads the page's drawing objects and keeps the long black polylines (the ECG leads).
+1. Reads the page's drawing objects and keeps the long black polylines (the ECG leads). Most vendors draw one
+   polyline per lead; a few (`mac600`) draw one per printed ROW instead, with the lead boundaries marked only by
+   separate tick-mark drawings - those are split into per-lead traces automatically before the next step, and only
+   for a layout that explicitly declares it, so this can never change behaviour for another vendor's report.
 2. Undoes the page rotation, groups the polylines into the layout's column groups and names them as leads. The group
    shapes are checked strictly against the layout; a mismatch stops the run with a clear message.
 3. Converts page coordinates to time and millivolts using the calibration printed on the report (mm/s and mm/mV are

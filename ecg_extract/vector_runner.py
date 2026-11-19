@@ -12,7 +12,7 @@ import vector_ecg_unified as V          # scripts/ is on sys.path (see ecg_extra
 import vector_helpers as D              # calibration / metadata / report helpers
 
 # Layouts that describe a whole single-page report.
-SINGLE_PAGE_LAYOUTS = ("umfcd", "imsp", "auth_sample1", "auth_sample2", "auth_sample3")
+SINGLE_PAGE_LAYOUTS = ("umfcd", "imsp", "auth_sample1", "auth_sample2", "auth_sample3", "mac600")
 
 # Multi-page reports: one source PDF -> parent folder, one subfolder per lead group. Mirrors the
 # original batch driver's table. (subgroup name, [(layout, page index), ...], fallback mm/s when the text has none)
@@ -59,8 +59,19 @@ def choose_layout(pdf_path):
     cands = [k for k in SINGLE_PAGE_LAYOUTS if _passes(pdf_path, k, 0)]
     if len(cands) == 1:
         return "single", cands[0]
+    hint = ""
+    if not cands and V.uses_merged_rows(pdf_path):
+        # Recognized the DRAWING TECHNIQUE (one polyline per row, cut at separator tick marks - see
+        # mac600) but not this report's specific row/column shape or lead names: a likely new vendor
+        # using the same convention, not a PDF with no vector traces at all. Never guesses the lead
+        # names themselves - that still needs a human to add a LAYOUTS entry (see mac600 for the
+        # pattern: groups/rhythm plus "merged_rows": True).
+        hint = (" This PDF appears to use the same one-polyline-per-row drawing technique as the "
+                "'mac600' layout (see scripts/vector_ecg_unified.py), but its row/column shape or lead "
+                "names don't match any registered layout of that kind. If this is a new vendor, add a "
+                'LAYOUTS entry with "merged_rows": True and the correct lead names - do not guess them.')
     raise ValueError(f"single-page vector PDF matches {len(cands)} known layouts {cands}; choose with --layout "
-                     f"({', '.join(SINGLE_PAGE_LAYOUTS)}), or add a layout to scripts/vector_ecg_unified.py.")
+                     f"({', '.join(SINGLE_PAGE_LAYOUTS)}), or add a layout to scripts/vector_ecg_unified.py.{hint}")
 
 
 def run_single(pdf_path, layout_key, out_root, make_png=True):

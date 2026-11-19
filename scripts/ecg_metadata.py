@@ -7,7 +7,8 @@ metadata dict, written alongside (not instead of) the CSV/overlay outputs.
 Field pairing is anchored on known label text found in page.get_text(),
 not naive sequential line pairing - label/value ordering genuinely varies
 by vendor, and even within IMSP's own report some fields are
-unit-value-label while others are label-value. Every parser degrades to None on
+unit-value-label while others are label-value (see the line-by-line dumps
+this was built from, in project memory). Every parser degrades to None on
 a missing/unexpected field rather than raising.
 
 v1: field extraction is best-effort per the 12 known test files. Expect to
@@ -249,7 +250,58 @@ def parse_auth(lines):
     return d
 
 
-_VENDOR_PARSERS = {'imsp': parse_imsp, 'umfcd': parse_umfcd, 'auth': parse_auth}
+def parse_mac600(lines):
+    """GE MAC600 / 12SL, confirmed on one file ("4 by 2.5s + 1 rhythm ld").
+    Value-then-label pairing, like IMSP. v1: best-effort on this one file;
+    two short unexplained lines near the end ("__", "__c") are not
+    interpreted - no guess is better than a wrong one."""
+    d = {}
+    layout_idx = _find(lines, r'^\d+ by [\d.]+s')
+    d['report_layout_string'] = _at(lines, layout_idx, 0)
+
+    id_idx = _find(lines, r'^ID:')
+    d['patient_id'] = _after_colon(_at(lines, id_idx, 0))
+
+    date_idx = _find(lines, r'^\d{2}-[A-Za-z]{3}-\d{4}$')
+    date_str = _at(lines, date_idx, 0)
+    time_str = _at(lines, date_idx, 1)
+    d['recording_datetime'] = f"{date_str} {time_str}" if date_str and time_str else date_str
+
+    def val(label_pattern, offset=-1):
+        return _at(lines, _find(lines, label_pattern), offset)
+
+    axes_idx = _find(lines, r'^P-R-T axes$')
+    measurements = {
+        'vent_rate_bpm': val(r'^Vent\. rate$'),
+        'pr_interval_ms': val(r'^PR interval$'),
+        'qrs_duration_ms': val(r'^QRS duration$'),
+        'qt_qtc_ms': val(r'^QT/QTc$'),
+        'p_duration_ms': val(r'^P duration$'),
+        'rr_interval_ms': val(r'^RR interval$'),
+        'p_r_t_axes': val(r'^P-R-T axes$'),
+    }
+    d['measurements'] = measurements if any(v is not None for v in measurements.values()) else None
+
+    device_idx = _find(lines, r'^MAC600')
+    d['diagnosis'] = (
+        [l for l in lines[axes_idx + 1:device_idx] if l]
+        if axes_idx is not None and device_idx is not None else None
+    )
+    d['device'] = _at(lines, device_idx, 0)
+
+    algo_idx = _find(lines, r'12SL')
+    d['algorithm_version'] = _at(lines, algo_idx, 0)
+
+    filter_idx = _find(lines, r'^[\d.]+-\d+Hz$')
+    d['filter_band'] = _at(lines, filter_idx, 0)
+
+    mains_idx = _find(lines, r'^\d+Hz$', start=(filter_idx + 1) if filter_idx is not None else 0)
+    d['mains_filter_hz'] = _at(lines, mains_idx, 0)
+
+    return d
+
+
+_VENDOR_PARSERS = {'imsp': parse_imsp, 'umfcd': parse_umfcd, 'auth': parse_auth, 'mac600': parse_mac600}
 
 
 def _vendor_for_layout(layout_key):
@@ -257,6 +309,8 @@ def _vendor_for_layout(layout_key):
         return 'imsp'
     if layout_key == 'umfcd':
         return 'umfcd'
+    if layout_key == 'mac600':
+        return 'mac600'
     if layout_key.startswith('auth'):
         return 'auth'
     raise ValueError(f"unknown vendor for layout key {layout_key!r}")

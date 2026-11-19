@@ -123,10 +123,16 @@ Supported layouts, chosen automatically when exactly one fits (or named with `--
 | `auth_sample3` | 12 full-width rows, one per lead |
 | `auth_4_pages` | 4-page report, 2 x 10 s at 50 mm/s (limb leads on pages 1-2, chest leads on pages 3-4) |
 | `auth_2_pages` | 2-page report, 2 x 10 s at 25 mm/s (limb leads on page 1, chest leads on page 2) |
+| `mac600` | GE MAC600/12SL, 3 rows x 4 columns of 2.5 s plus one rhythm strip - drawn as one merged polyline per
+  printed row (not one per lead); split into per-lead traces automatically |
 
 A report in any other layout is **refused**, not mislabelled: the engine checks the detected group shapes against the
 layout and stops on a mismatch. Adding a layout means adding an entry to `LAYOUTS` in `scripts/vector_ecg_unified.py`
 and, for the automatic choice, to `ecg_extract/vector_runner.py` (then rebuild the image).
+
+If a PDF draws its ECG as one polyline per printed row instead of one per lead (the `mac600` convention, with the
+leads inside a row separated only by thin tick marks), the refusal message says so explicitly and names the file to
+edit - this never guesses a new vendor's lead names, so a human still has to add the entry.
 
 ### Scanned reports
 One layout only: **3 rows x 4 columns** (I/aVR/V1/V4, II/aVL/V2/V5, III/aVF/V3/V6), a full-width lead II rhythm strip
