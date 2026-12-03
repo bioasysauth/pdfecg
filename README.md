@@ -253,10 +253,13 @@ data and results; which metadata fields may be shared onward is not decided here
 
 ## Licence and third-party software
 
-No licence file is included yet; the copyright holder and the licence are to be set by the authors. The program uses
-third-party libraries, each under its own licence: **PyMuPDF** (AGPL-3.0, or a commercial licence from Artifex), numpy,
-scipy, matplotlib and opencv-python-headless. Anyone who redistributes the program, or an image built from it, must comply
-with those licences, PyMuPDF's in particular.
+Licensed under the **GNU Affero General Public License v3.0** (see [`LICENSE`](LICENSE)) - the copyleft route required
+because the program uses **PyMuPDF**, which is itself dual-licensed under AGPL-3.0 or a commercial licence from Artifex;
+this project does not hold the commercial one. The exact copyright-holder line (institution/lab) has not been filled in
+yet; the `LICENSE` file is the official, unmodified licence text as published by the Free Software Foundation. The
+program's other third-party libraries (numpy, scipy, matplotlib, opencv-python-headless) are each under their own,
+permissive licence. Anyone who redistributes the program, or an image built from it, must comply with the AGPL-3.0 -
+in particular, offering the complete corresponding source to anyone who receives the program or uses it over a network.
 
 ## Author
 
